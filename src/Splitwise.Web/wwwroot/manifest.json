@@ -1,0 +1,17 @@
+{
+  "name": "Local Splitwise — Offline Expense Sharing",
+  "short_name": "Splitwise",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%230F172A'/%3E%3Cpath d='M48 66h96M48 96h66M48 126h96' stroke='%2310B981' stroke-width='14' stroke-linecap='round'/%3E%3Ccircle cx='138' cy='96' r='14' fill='%2338BDF8'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

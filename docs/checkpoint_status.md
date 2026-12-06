@@ -24,7 +24,7 @@ Use this ledger to track progress across implementation sessions, lightweight mo
 | `CP-06` Attendee, Event & Expense Services | 2 | `CP-01`, `CP-03` | `VERIFIED` | `ba7751d` | `dotnet test --filter DomainServicesIntegrationTests` | 6/6 tests pass; Attendee, Event & Expense services with Guest privacy projection |
 | `CP-07` Event-First CSV Staging & Commit Service | 2 | `CP-01`, `CP-03`, `CP-05` | `VERIFIED` | `pending` | `dotnet test --filter CsvStagingIntegrationTests` | 6/6 tests pass; event-first CSV staging, import account presets & atomic commit |
 | `CP-08` Modular API Endpoints & RBAC Tests | 3 | `CP-02`, `CP-04`, `CP-06`, `CP-07` | `VERIFIED` | `pending` | `dotnet test Splitwise.sln` | 61/61 tests pass (55 unit/domain + 6 HTTP RBAC/privacy/CSRF integration tests) |
-| `CP-09` Offline Frontend Shell, CSS & API Client | 4a | `CP-08` | `NOT_STARTED` | — | `node --check` + `dotnet build` | |
+| `CP-09` Offline Frontend Shell, CSS & API Client | 4a | `CP-08` | `VERIFIED` | `pending` | `node --check` + `dotnet build` | Offline SPA shell, manifest, responsive CSS, api.js, formatters.js, modal/toast, hash router |
 | `CP-10` Events Dashboard & Global Attendees UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
 | `CP-11` Event Detail, Splits, Balances & Global UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
 | `CP-12` Admin CSV Staging & Admin Panel UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
