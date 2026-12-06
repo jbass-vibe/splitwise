@@ -1,7 +1,7 @@
-# Local Splitwise — Requirements Document (Draft v0.1)
+# Local Splitwise — Requirements Document (Draft v0.2)
 
-**Status:** Draft — Pending Requirements Refinement  
-**Target Environment:** Windows 11 PC (Local-Only, Zero Internet Access)  
+**Status:** Draft v0.2 — Updated with Round 1 Decisions; 3 Refinement Questions Remaining  
+**Target Environment:** Windows 11 PC + Private Home LAN (Zero Internet Access)  
 **Reference Architecture:** Aligned with [`HomeBudget`](https://github.com/jbass-vibe/HomeBudget) (Windows 11 IIS + ASP.NET Core `.NET 10` + SQLite WAL + Offline ES6 Frontend)  
 **Repository:** `https://github.com/jbass-vibe/splitwise`
 
@@ -52,12 +52,13 @@ To align seamlessly with the existing `HomeBudget` deployment on Windows 11:
 | **Data Path** | `C:\ProgramData\HomeBudget\budget.db` | `C:\ProgramData\Splitwise\splitwise.db` |
 | **Backups Path** | `C:\ProgramData\HomeBudget\Backups` | `C:\ProgramData\Splitwise\Backups` |
 | **Local Port** | `8080` (HTTP) / `8443` (HTTPS) | `8081` (HTTP) / `8444` (HTTPS) *(configurable)* |
-| **Network Scope** | LAN-Only (`LocalSubnet`) | Strictly `127.0.0.1` (localhost-only) OR LAN-Only (`LocalSubnet`) — *see Open Question #1* |
+| **Network Scope** | LAN-Only (`LocalSubnet`) | **Private Home LAN-Only (`LocalSubnet`)** — accessible from PC and phones/tablets on home Wi-Fi (auth/HTTPS pending *Question #6*) |
 
-### No-Internet Guarantee
+### No-Internet Guarantee & Private LAN Posture
 - No external `<script>`, `<link>`, font, icon, or image URLs anywhere in `wwwroot/`.
 - All SVG icons and system font stacks are bundled locally.
-- Windows Firewall rules (if LAN-accessible) restrict inbound traffic strictly to the `Private` profile and `LocalSubnet` (never `Public` or internet-routable), or bind strictly to `127.0.0.1` if localhost-only is selected.
+- Windows Defender Firewall rule restricts inbound traffic strictly to the `Private` network profile and `LocalSubnet` (never `Public` or internet-routable).
+- Responsive mobile-friendly UI (including PWA manifest support for phone home-screen bookmarking, matching `HomeBudget`).
 
 ---
 
@@ -111,20 +112,25 @@ Adapted directly from `HomeBudget`'s `CsvParserService` and `IngestionStagingSer
    - **Format Auto-Detection + Manual Override:** Auto-detect bank format from CSV headers (matching `HomeBudget` logic), while allowing the user to explicitly select Chase / Amex / Citibank before upload.
 2. **Merchant Name Cleaning:**
    - Normalize noisy bank strings (stripping `#1234`, `*CODE`, redundant numeric IDs and spacing) into a clean default `Title / CleanMerchantName`, while preserving immutable `RawDescription` for auditability and deduplication.
-3. **Two-Step SQLite-Persisted Staging Workflow (`StagingSessions`):**
-   - Step 1 (**Upload & Configure**): Select CSV file(s), Institution (auto-detect or manual), **Cardholder / Default Payer** (from Global Attendees, defaulting to `IsSelf` if set), and Target Event (or Inbox multi-event mode — *see Open Question #4*).
-   - Step 2 (**Review, Filter & Select**):
+3. **Event-First, SQLite-Persisted Staging Workflow (`StagingSessions`):**
+   - **Event-First Flow:** The user opens a specific Event and clicks **Import Credit Card CSV** so every staged row is scoped directly to that event (pre-populated with that event's Default Attendees).
+   - Step 1 (**Upload & Configure**): Select one or more CSV files, Institution (auto-detect or manual override for Chase / Amex / Citibank), and **Cardholder / Default Payer** (from Global Attendees, defaulting to `IsSelf` if set).
+   - Step 2 (**Fast Filtering & Removal of Unrelated Expenses**):
      - Staging session is persisted in SQLite so IIS App Pool recycles or browser refreshes never lose in-progress work (auto-pruned after 24 hours).
-     - **Date-Range Quick Filter:** One-click filter to show only transactions falling within the event's `StartDate`–`EndDate` (with an adjustable ±2 day buffer for delayed card posting dates).
-     - **Type Filter & Bulk Selection:** `CreditCardPayoff` rows are hidden/unchecked by default; `Expense` and `Refund` rows can be filtered, searched, and checked/unchecked individually or in bulk.
-     - **Inline Pre-Commit Editing:** For any selected row, the user can edit `Title`, `Category`, `Payer`, `Notes`, and **Participants** (pre-filled with the event's default attendees) right in the staging table before committing.
+     - **Date-Range Quick Filter:** Automatically offers a one-click filter matching the event's `StartDate`–`EndDate` (with adjustable ±2 day buffer for delayed posting dates), plus custom date-range pickers, to immediately isolate trip/event dates from a full monthly statement.
+     - **Effortless Removal of Unrelated Rows:**
+       - `CreditCardPayoff` rows are automatically excluded/hidden by default.
+       - Single-click **Remove (`×`)** button per row to discard personal/unrelated charges from the staging list (with **Undo** / *"Show removed rows"* toggle in case of accidental click).
+       - **Select All / Unselect All** and **Remove All Unselected** / **Remove Outside Event Dates** bulk actions for clearing dozens of personal charges in one click.
+       - Instant search filter by merchant/description or min/max amount to quickly find specific event charges.
+       - Removing an unrelated row from *Event A*'s staging does **not** block it from being imported into *Event B* later (event-scoped deduplication), while an explicit *"Always Ignore (e.g., recurring personal charge)"* option can tombstone it globally if desired.
+     - **Inline Pre-Commit Editing:** For any kept row, the user can edit `Title`, `Category`, `Payer`, `Notes`, and **Participants** (pre-filled with the event's default attendees) before committing.
      - **Deduplication & Collision Handling:**
        - Compute deterministic `BaseDedupHash = SHA256("{Institution}|{PayerId}|{IsoDate}|{RawDescription.ToUpper()}|{AbsAmount:F2}")[..24]`.
        - Multiple identical charges on the same day receive `_OCC_2`, `_OCC_3`, etc., and are flagged `PotentialCollision` for explicit review rather than silently dropped.
-       - Rows already imported into the target event (or globally, depending on Q4) are marked `AlreadyImported` and unchecked by default.
-       - Rows explicitly marked **Ignore Permanently** are recorded in `DeletedTransactionHashes` (tombstone) so re-uploading an overlapping statement skips them automatically.
-     - **Refund / Credit Support:** When a merchant refund row is selected for import, it is committed as a negative expense (`Refund`) that credits the assigned participants proportionally against what they owe the Payer.
-   - Step 3 (**Atomic Commit**): All selected rows are inserted in a single SQLite transaction along with their split allocations, triggering a coalesced/major database backup.
+       - Rows already imported into the current event are marked `AlreadyImported` and excluded by default; rows already imported into *another* event show an informational badge (e.g., *"Imported in Tahoe Trip"*) to prevent accidental double-billing across events.
+     - **Refund / Credit Support:** When a merchant refund row is kept for import, it is committed as a negative expense (`Refund`) that credits the assigned participants proportionally against what they owe the Payer.
+   - Step 3 (**Atomic Commit**): All kept rows are inserted in a single SQLite transaction along with their split allocations, triggering an automatic database backup.
 
 ### FR-4: Manual Expense Entry & Expense Management
 1. **Add Manual Expense:**
@@ -134,7 +140,7 @@ Adapted directly from `HomeBudget`'s `CsvParserService` and `IngestionStagingSer
 2. **Edit & Delete Expenses:**
    - Full inline/modal editing of date, title, amount, payer, category, notes, and split participants/amounts.
    - Editing an imported CSV expense preserves its original `RawDescription`, `SourceInstitution`, and `DedupHash` provenance.
-   - Deleting an imported expense offers an optional checkbox: *"Remember as ignored for future CSV imports (tombstone)"*.
+   - Deleting an imported expense offers an optional checkbox: *"Remember as ignored for this event in future CSV imports (tombstone)"*.
 3. **Expense List Filtering & Search:**
    - Filter an event's expenses by Payer, Participant, Category, Source (`Manual` vs. `Chase`/`Amex`/`Citibank`), Expense Type (`Expense` vs. `Refund`), Date Range, and instant text search across title, raw description, and notes.
    - Sort by Date (newest/oldest), Amount (highest/lowest), Payer, or Title.
@@ -144,44 +150,44 @@ Adapted directly from `HomeBudget`'s `CsvParserService` and `IngestionStagingSer
    - Quick-select participant chips for every attendee in the event.
    - Convenience controls: **Defaults**, **Select All**, **Clear**.
    - Live split preview showing each participant's exact calculated share and each borrower's amount owed to the Payer before saving.
-2. **Split Modes:**
-   - **Equal Split (Core Requirement):** Divides `AmountCents` evenly among the `N` selected participants.
-   - **Unequal Split Modes *(Pending Open Question #2)*:**
-     - *Exact Amounts:* Enter exact dollar/cent amounts per participant (validated to equal `AmountCents` with live "Remaining: \$X.XX" indicator).
-     - *Percentages:* Enter percentage per participant (validated to sum to 100.00%).
-     - *Shares / Weights:* Assign integer/decimal weights (e.g., 2 shares for a couple, 1 share for a single attendee).
-     - *Optional Proportional Tax & Tip:* Enter item subtotals per person + shared tax/tip distributed proportionally.
+2. **Split Modes (Equal by Default + Unequal Splits Supported):**
+   - **Equal Split *(Default)*:** Divides `AmountCents` evenly among the `N` selected participants.
+   - **Unequal Split — Exact Amounts:** Enter exact dollar/cent amounts per participant, validated to sum exactly to `AmountCents` with a live *"Remaining: \$X.XX"* counter.
+   - **Unequal Split — Percentages:** Enter percentages per participant, validated to sum to `100.00%`, converted cleanly to exact integer cents.
+   - **Unequal Split — Shares / Weights:** Assign relative shares per participant (e.g., `2` shares for a couple, `1` share for a single attendee, or `1.5` shares), converted cleanly to exact integer cents.
+   - **Unequal Split — Itemized + Shared Tax/Tip *(Optional helper within Exact Amounts)*:** Allow entering each participant's subtotal and distributing shared tax/tip proportionally.
 3. **Deterministic Penny-Rounding Invariant:**
-   - Let `base = floor(AmountCents / N)` and `rem = AmountCents % N` (for positive expenses; mirrored symmetrically for refunds).
-   - The `rem` extra pennies (always `< N`) are assigned +1¢ each in a deterministic, repeatable order (e.g., ordered by `AttendeeId ASC`, prioritizing non-payer participants or strict `AttendeeId ASC` — clearly displayed in the UI).
+   - Let `base = floor(AmountCents / N)` and `rem = AmountCents % N` (for equal splits; largest-remainder method for percentages/shares; mirrored symmetrically for refunds).
+   - Remainder pennies (always `< N`) are assigned +1¢ each deterministically (e.g., largest fractional remainder first, tie-broken by `AttendeeId ASC`) and clearly displayed in the preview.
    - **Hard Database & Service Invariant:** For every expense, `SUM(ExpenseSplits.ShareCents) == Expenses.SignedAmountCents`.
 
-### FR-6: Balance Calculations, Settlement & Export
+### FR-6: Balance Calculations, Minimum-Transfer Debt Simplification & Global Roll-Up
 1. **Event Summary Metrics:**
    - Total Event Spend (net of imported/manual refunds).
-   - Total Expense Count & Unsettled Balance Total.
-2. **Per-Attendee Balance Table:**
+   - Total Expense Count & Total Unsettled Amount.
+2. **Per-Attendee Event Balance Table:**
    For every attendee in the event, compute and display:
    - **Total Paid:** Sum of signed expense amounts where `PayerAttendeeId == attendee` (excludes settlements).
    - **Total Fair Share:** Sum of `ExpenseSplits.ShareCents` where `AttendeeId == attendee`.
-   - **Settlements Sent / Received:** Recorded repayments paid or received by this attendee.
    - **Net Balance:** `(TotalPaid - TotalShare) + SettlementsSent - SettlementsReceived`
      - **Positive (`> $0.00`):** Highlighted in green — *"Is owed \$X.XX"*.
      - **Negative (`< $0.00`):** Highlighted in red/amber — *"Owes \$X.XX"*.
      - **Zero (`$0.00`):** Highlighted neutral — *"Settled up"*.
    - **Zero-Sum Invariant:** Across all attendees in an event, `SUM(NetBalanceCents) == 0` is verified on every calculation.
-3. **Who Pays Whom (Settlement Plan):**
-   - **Simplified Debt Plan (Greedy Minimum-Transfer Algorithm):** Matches largest debtor with largest creditor iteratively to produce the minimum number of transfers required to settle the entire event (at most `N - 1` transfers for `N` attendees).
-   - **Direct Pairwise Breakdown *(Pending Open Question #3)*:** Shows exact direct obligations between each pair of attendees based on who paid whose expenses.
-   - Clickable breakdown drill-down: clicking any attendee or transfer displays the exact list of expenses contributing to that balance.
-4. **Recording Settlements *(Pending Open Question #3)*:**
-   - One-click **"Record Settlement"** button next to any suggested transfer (pre-fills From, To, and exact Amount, editable for partial payments, with Date and Payment Method/Note such as Venmo/Zelle/Cash).
-   - Edit or delete recorded settlements if entered in error.
-5. **Offline Summary Export:**
-   - **Copy Text Summary** button generating a clean, human-readable summary of event totals, per-person net balances, and who pays whom (ready to paste into iMessage/WhatsApp/email).
-   - **Export Event CSV** (all expenses + per-attendee split matrix) for spreadsheet archival.
-6. **Cross-Event Global Balances *(Pending Open Question #5)*:**
-   - Optional Global Dashboard showing each attendee's net balance summed across all active events with per-event breakdown.
+3. **Minimum-Payment Simplified Debt Algorithm ("Who Pays Whom"):**
+   - **Goal:** Minimize the total number of payments sent among attendees to settle all net balances to \$0.00.
+   - **Algorithm Specification:**
+     - Filter out attendees with `NetBalanceCents == 0`.
+     - **Exact-Subset / Optimal Min-Transfer Solver (for typical event sizes `<= 16` active non-zero attendees):** Partition non-zero balances into the maximum number of zero-sum subsets (using exact subset-sum dynamic programming / branch-and-bound), because `k` disjoint zero-sum subsets require exactly `M - k` payments (strictly minimizing total transfers—for example, if Alice is owed \$40, Bob is owed \$20, Charlie owes \$40, and Dave owes \$20, it pairs Charlie→Alice and Dave→Bob in 2 payments instead of 3!).
+     - **Greedy Fallback (`> 16` active non-zero attendees):** Match exact equal-and-opposite pairs first, then iteratively match largest debtor with largest creditor (producing at most `M - 1` payments).
+   - Clickable breakdown drill-down: clicking any attendee displays the exact list of expenses contributing to their paid/share totals.
+4. **Cross-Event Global Balance per Attendee:**
+   - Dedicated **Global Balances** view (and summary column in the Global Attendees directory) showing each attendee's net balance aggregated across all active/unsettled events.
+   - Displays a per-attendee drill-down showing which specific events contribute to their global balance (e.g., *Tahoe Trip: -\$45.00*, *Vegas Weekend: +\$30.00* → **Global Net: -\$15.00**).
+   - Computes global simplified transfers across unsettled events so an attendee who owes/is owed across multiple events sees the minimum combined payment(s) needed *(settlement scope pending Open Question #7)*.
+5. **Recording Settlements & Offline Summary Export *(Pending Open Question #7)*:**
+   - Optional recording of partial/full repayments (`FromAttendee`, `ToAttendee`, `Amount`, `Date`, `Method/Notes`).
+   - One-click **Copy Text Summary** (human-readable event or global settlement breakdown) and **Export CSV**.
 
 ### FR-7: Data Integrity, Backups & Maintenance (Inspired by `HomeBudget`)
 1. **SQLite WAL Mode & Foreign Keys:** All connections enforce `PRAGMA journal_mode = WAL;`, `PRAGMA foreign_keys = ON;`, and `PRAGMA busy_timeout = 5000;`.
@@ -198,16 +204,16 @@ Adapted directly from `HomeBudget`'s `CsvParserService` and `IngestionStagingSer
 | :--- | :--- |
 | **Offline / Zero Internet** | 100% functional with network adapter disconnected. Zero external HTTP requests from browser or server. |
 | **Data Accuracy** | All currency values persisted as `INTEGER` cents (`long` in C#). Zero floating-point arithmetic in split or balance calculations. |
-| **Security** | Parameterized SQL via Dapper everywhere; XSS-safe DOM rendering (textContent / strict escaping); CSV upload size limits and validation; authentication/HTTPS configured per *Open Question #1*. |
-| **Usability** | Fast keyboard-friendly manual entry; clear visual distinction between Payer vs. Participants; clear color coding for Owed (green) vs. Owes (red); responsive desktop + mobile layout. |
-| **Performance** | Event balance recalculation < 50ms for 1,000+ expenses and 50 attendees; CSV staging of 500+ rows < 500ms. |
-| **Maintainability & Testing** | Full automated xUnit test suite covering Chase/Amex/Citi CSV parsers, deduplication/tombstones, penny-rounding invariants, balance calculations, debt simplification, and SQLite persistence, plus a PowerShell IIS deployment script modeled on `Deploy-HomeBudget.ps1`. |
+| **Security** | Parameterized SQL via Dapper everywhere; XSS-safe DOM rendering (textContent / strict escaping); CSV upload size limits and validation; LAN firewall restricted to `LocalSubnet`; authentication/HTTPS configured per *Open Question #6*. |
+| **Usability** | Fast keyboard-friendly manual entry; one-click staging cleanup for unrelated CSV rows; clear visual distinction between Payer vs. Participants; color coding for Owed (green) vs. Owes (red); mobile-responsive LAN UI. |
+| **Performance** | Event & global balance recalculation < 50ms for 1,000+ expenses and 50 attendees; optimal min-transfer solver < 50ms; CSV staging of 500+ rows < 500ms. |
+| **Maintainability & Testing** | Full automated xUnit test suite covering Chase/Amex/Citi CSV parsers, deduplication/tombstones, equal & unequal penny-rounding invariants, balance calculations, optimal min-transfer debt simplification, global roll-ups, and SQLite persistence, plus a PowerShell IIS deployment script modeled on `Deploy-HomeBudget.ps1`. |
 
 ---
 
-## 6. Preliminary Conceptual Data Model (Draft v0.1)
+## 6. Preliminary Conceptual Data Model (Draft v0.2)
 
-> *Schema details (such as multi-currency columns, authentication tables, or cross-event inbox fields) will be finalized after resolving the 5 Open Questions below.*
+> *Schema details (such as authentication tables, currency columns, card profiles, and global vs. per-event settlement fields) will be finalized after resolving the 3 remaining Open Questions below.*
 
 ```mermaid
 erDiagram
@@ -292,14 +298,21 @@ Additional supporting tables (mirrored from `HomeBudget`):
 
 ---
 
-## 7. Open Questions to Refine Requirements (Draft v0.1 → v1.0)
+## 7. Decision Log & Remaining Refinement Questions (Draft v0.2 → v1.0)
 
-Before finalizing the requirements and writing the implementation plan and code, the following 5 decisions need user confirmation:
+### Confirmed Decisions (Round 1)
+1. **Private Home LAN Access:** Accessible from Windows 11 PC and phones/devices on private home LAN (`LocalSubnet` firewall scope, zero internet exposure).
+2. **Splitting Modes:** Equal split by default, with full support for unequal splits (exact amounts, percentages, shares/weights).
+3. **Debt Simplification:** Strictly **Simplified Debts** minimizing the total number of payments sent among attendees.
+4. **CSV Import Workflow:** **Event-first** workflow with fast filtering and easy one-click/bulk removal of expenses unrelated to the event.
+5. **Balances:** Both **per-event balances** and a **global balance per attendee** rolling up money owed across multiple events.
 
-1. **Localhost-Only vs. Home LAN & Authentication:** Should the app be accessible strictly on your Windows 11 PC (`127.0.0.1` localhost-only, no login needed), or also from phones/devices on your private home Wi-Fi LAN (like `HomeBudget`, with Windows Firewall `LocalSubnet`, optional `mkcert` HTTPS, and optional password login)?
-2. **Splitting Modes Beyond Equal Split:** Is **Equal Split** enough for v1, or should we include **Unequal Splits** (Exact Amounts, Percentages, Shares/Weights like 2x for a couple) and/or proportional **Tax & Tip** splitting right away?
-3. **Debt Simplification & Settlement Tracking:** For "who owes whom", do you prefer **Simplified Debts** (minimizing total transfers across the group), **Direct Pairwise Debts** (exact person-to-person totals), or a **toggle between both**? And should the app support **recording settlement payments** (marking partial/full repayments) plus a copyable text summary?
-4. **CSV Import Workflow for Mixed Monthly Statements:** Since a monthly credit card CSV mixes personal charges with event charges, do you prefer:
-   - **Event-First:** Open an event → import CSV → filter by date range → check only rows for that event, OR
-   - **Inbox-First:** Upload a monthly CSV once into a central staging inbox and assign different rows to *different* events in one pass?
-5. **Cross-Event Balances & Currency:** Should balances stay **strictly per-event** (each event settles independently), or also include a **Global Balance roll-up** across all unsettled events per attendee? And is **USD-only** sufficient, or do you need **multi-currency** support for international trips?
+### 3 Remaining Questions to Finalize v1.0
+6. **LAN Login & HTTPS Security:** On your private home LAN, do you want **no login** (instant frictionless access on your PC and phone over HTTP/LAN), OR **password login + `mkcert` HTTPS** (like `HomeBudget v2.9`, reusing your existing `mkcert` Root CA on your phone)?
+7. **Settlement Recording & Global Netting Behavior:**
+   - Do you want to **record actual repayments/settlements** (e.g., marking when Bob Venmos Alice \$40 partially or in full so balances tick down to \$0.00) plus a **Copy Text Summary** button for group texts?
+   - When an attendee spans multiple events (e.g., Bob owes Alice \$30 in Trip A and Alice owes Bob \$20 in Trip B), should settlements be recorded **per-event only**, or also support recording a single **global settlement** (e.g., Bob pays Alice \$10 net across both trips)?
+8. **Currency & Reusable Card Profiles:**
+   - Is **USD-only** sufficient, or do you need **multi-currency support** (e.g., entering an exchange rate for an international trip/expense)?
+   - During CSV import, do you want saved **Card Profiles** (e.g., *"My Chase Sapphire" → Chase + Payer: You*, *"Partner's Amex" → Amex + Payer: Partner*) so uploads automatically remember the bank and default payer, or just a simple Bank + Payer selector on each upload?
+
