@@ -33,4 +33,4 @@ Use this ledger to track progress across implementation sessions, lightweight mo
 | `CP-15` Bulk API Endpoints & HTTP RBAC Tests | 6b | `CP-14` | `VERIFIED` | `e7ed9a9` | `dotnet test --filter BulkExpenseApiTests` | Parallel Wave 6b |
 | `CP-16` Frontend API Client & Bulk Edit/Delete Modals | 6b | `CP-14` | `VERIFIED` | `f7e1c63` | `node --check` (owned JS) | Parallel Wave 6b |
 | `CP-17` EventDetail Multi-Select & Sticky Action Bar | 6c | `CP-15`, `CP-16` | `VERIFIED` | `beb7f61` | `node --check` + `dotnet build` | Multi-select checkboxes, Select All, sticky bulk action bar, and responsive styling integrated into EventDetailView |
-| `CP-18` Frontend Verification & Wave 6 Final Gate | 6d | `CP-17` | `NOT_STARTED` | — | `dotnet test` + `node tests/frontend_verification.mjs` | Wave 6 Final Release Gate |
+| `CP-18` Frontend Verification & Wave 6 Final Gate | 6d | `CP-17` | `VERIFIED` | `105d15c` | `dotnet test` + `node tests/frontend_verification.mjs` | 76/76 Splitwise.sln tests + frontend_verification.mjs pass; Wave 6 Final Release Gate |
