@@ -1,0 +1,9 @@
+Transaction Date,Post Date,Description,Category,Type,Amount,Memo
+04/10/2026,04/11/2026,STARBUCKS #1234 SEATTLE WA,Food & Drink,Sale,-6.75,
+04/12/2026,04/13/2026,DELTA AIR LINES *99421,Travel,Sale,-540.00,Roundtrip Flight
+04/14/2026,04/15/2026,SHIBUYA SKY TOKYO JP,Entertainment,Sale,-33.50,Foreign Spend Amount: 5000 JPY
+04/15/2026,04/16/2026,RAMEN NISHIKI TOKYO JP 2400 JPY,Food & Drink,Sale,-16.00,
+04/16/2026,04/17/2026,LAWSON CONVENIENCE #8821,Groceries,Sale,-12.40,
+04/17/2026,04/18/2026,HOTEL GRACERY SHINJUKU,Travel,Return,45.00,Deposit Refund
+04/18/2026,04/18/2026,PAYMENT THANK YOU - WEB,,Payment,850.00,
+04/20/2026,04/21/2026,WHOLE FOODS MKT #1045,Groceries,Sale,-64.25,Personal groceries after trip
