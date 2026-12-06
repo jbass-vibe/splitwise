@@ -1,10 +1,10 @@
-# Local Splitwise — Requirements Document (v1.0 — Finalized)
+# Local Splitwise — Requirements Document (v1.1 — Finalized + Bulk Expense Editing)
 
-**Status:** Approved Requirements Specification (v1.0)  
+**Status:** Approved Requirements Specification (v1.1)  
 **Target Environment:** Windows 11 PC + Private Home LAN (Zero Internet Access)  
 **Reference Architecture:** Aligned with [`HomeBudget`](https://github.com/jbass-vibe/HomeBudget) (Windows 11 IIS + ASP.NET Core `.NET 10` + SQLite WAL + Offline ES6 Frontend)  
 **Repository:** `https://github.com/jbass-vibe/splitwise`  
-**Implementation Plan:** [docs/implementation_plan.md](implementation_plan.md)
+**Implementation Plans:** [docs/implementation_plan.md](implementation_plan.md) (`CP-00`–`CP-13`, Completed) | [docs/implementation_plan_bulk_edit.md](implementation_plan_bulk_edit.md) (`CP-14`–`CP-18`, Bulk Expense Editing)
 
 ---
 
@@ -122,11 +122,33 @@ Adapted from `HomeBudget`'s `CsvParserService` and `IngestionStagingService`:
      - Rows already imported into the current event are flagged `AlreadyImported` and excluded; rows already imported into *another* event show an informational badge (*"Already in [Event Name]"*) to prevent accidental double-billing.
    - **Inline Staging Edits & Atomic Commit:** Adjust title, category, payer, participants (pre-filled with event defaults), currency/exchange rate, and notes per row before committing atomically in a single SQLite transaction (triggering a backup).
 
-### FR-4: Manual Expense Entry & Expense Editing (Attendee-Focused)
-- Both Admin and Guest (on guest-visible events) can add and edit individual expenses.
-- **No Bank/Account Fields:** Manual Add and Edit forms care **only about attendees** and expense details (`ExpenseDate`, `Title`, `Amount`, `CurrencyCode`, `ExchangeRateToUsd` if non-USD, `ExpenseType` (`Expense`/`Refund`), `Category`, `Notes`, `PayerAttendeeId`, and `Participants` + split configuration).
-- Editing a CSV-imported expense preserves its immutable `SourceInstitution`, `SourceAccountLabel`, `RawDescription`, and `DedupHash` metadata silently in the database.
-- Deleting an expense is Admin-only (or configurable), with optional event/global tombstone when deleting a CSV-imported expense.
+### FR-4: Manual Expense Entry, Editing & Bulk Expense Operations (Attendee-Focused)
+1. **Single Expense Add & Edit:**
+   - Both Admin and Guest (on guest-visible events) can add and edit individual expenses.
+   - **No Bank/Account Fields:** Manual Add and Edit forms care **only about attendees** and expense details (`ExpenseDate`, `Title`, `Amount`, `CurrencyCode`, `ExchangeRateToUsd` if non-USD, `ExpenseType` (`Expense`/`Refund`), `Category`, `Notes`, `PayerAttendeeId`, and `Participants` + split configuration).
+   - Editing a CSV-imported expense preserves its immutable `SourceInstitution`, `SourceAccountLabel`, `RawDescription`, and `DedupHash` metadata silently in the database.
+   - Deleting an expense is Admin-only, with optional event/global tombstone when deleting a CSV-imported expense.
+2. **Bulk Expense Selection & Bulk Edit (`v1.1`):**
+   - In the Event Detail **Expenses** tab, every expense row includes a selection checkbox, paired with a header **Select All Visible** / **Clear Selection** toggle so users can filter expenses first (by search, payer, participant, category, date, or Admin source account) and act on the matching subset.
+   - When one or more expenses are selected, a sticky **Bulk Action Bar** displays the selected count and total USD spend, exposing **Bulk Edit** (Guest + Admin on guest-visible events) and **Bulk Delete** (Admin-only).
+   - **Bulk Edit (Opt-In Per Field, Atomic SQLite Transaction):**
+     - Only explicitly enabled fields in the Bulk Edit modal are modified; unchecked fields remain untouched on each selected expense.
+     - **Attendee-Focused Only:** Bulk Edit contains **zero** bank/credit-card/account inputs and silently preserves every CSV-imported expense's immutable provenance (`SourceType`, `SourceInstitution`, `SourceAccountLabel`, `RawDescription`, `DedupHash`, `UploadBatchId`).
+     - Supported bulk mutations:
+       - **Change Payer:** Set `PayerAttendeeId` across all selected expenses.
+       - **Change Participants & Splits** (3 composable actions, all penny-exact across both `ShareOriginalMinor` and `ShareBaseUsdCents`):
+         1. **Replace Split (`Replace`):** Replace participants and split mode (`Equal`, `Percent` summing to 100%, or `Shares` weights) on all selected expenses. *(Exact fixed-dollar splits remain single-expense because selected expenses can have different totals.)*
+         2. **Add Attendee(s) (`AddAttendees`):** Add one or more event attendees to each selected expense's existing participant set and recalculate splits equally (or proportionally if already weighted).
+         3. **Remove Attendee(s) (`RemoveAttendees`):** Remove one or more attendees from each selected expense's participant set and recalculate splits among remaining participants; atomically rejects the batch with a clear `400 Bad Request` naming any expense that would be left with zero participants.
+       - **Change Category:** Set `Category` across all selected expenses.
+       - **Change Expense Date:** Set `ExpenseDate` across all selected expenses.
+       - **Change Expense Type:** Set `ExpenseType` (`Expense` or `Refund`), cleanly normalizing amount and split signs.
+       - **Update Notes:** Replace, append, or clear `Notes` across all selected expenses.
+     - Triggers one coalesced backup upon commit.
+   - **Bulk Delete (`AdminOnly`, Atomic SQLite Transaction):**
+     - Deletes all selected expenses in a single transaction after explicit confirmation showing the selected count.
+     - If any selected expenses were CSV-imported, provides a **Tombstone Scope** choice (`None`, `This Event Only`, `Global — Always Ignore`) applied to all CSV-imported rows in the batch so re-uploading statements will not re-import them.
+     - Triggers a major SQLite backup (`isMajorOperation: true`).
 
 ### FR-5: Multi-Currency & Exchange Rate Resolution
 1. **Supported Currencies:** Standard offline `CurrencyCatalog` covering major world currencies (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `MXN`, `CHF`, `AUD`, `NZD`, `KRW`, `TWD`, `THB`, `SGD`, `HKD`, `INR`, `BRL`, `SEK`, `NOK`, `DKK`, `ISK`, `CZK`, `PLN`, `ZAR`, `TRY`, `AED`, plus custom 3-letter ISO code fallback), aware of minor-unit decimal places (`0` decimals for `JPY`/`KRW`, `2` decimals for `USD`/`EUR`/`GBP`, etc.).

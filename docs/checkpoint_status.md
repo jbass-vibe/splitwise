@@ -28,4 +28,9 @@ Use this ledger to track progress across implementation sessions, lightweight mo
 | `CP-10` Events Dashboard & Global Attendees UI | 4b | `CP-09` | `VERIFIED` | `pending` | `node --check` (owned JS) | Events dashboard, Guest visibility toggle, eventModal, and Global Attendees directory verified |
 | `CP-11` Event Detail, Splits, Balances & Global UI | 4b | `CP-09` | `VERIFIED` | `pending` | `node --check` (owned JS) | Event Detail, multi-currency expenseModal (zero bank/card inputs), settlementModal, and Global Balances UI verified |
 | `CP-12` Admin CSV Staging & Admin Panel UI | 4b | `CP-09` | `VERIFIED` | `pending` | `node --check` (owned JS) | Admin CSV staging UI, Admin backup/security panel, and login/setup modal verified |
-| `CP-13` E2E Verification, IIS Deploy & Runbooks | 5 | `CP-10`, `CP-11`, `CP-12` | `VERIFIED` | `pending` | `dotnet test` + `node tests/frontend_verification.mjs` | 61/61 backend/integration tests pass; frontend_verification.mjs passes; live HTTP smoke test verified; IIS deploy script & runbooks added |
+| `CP-13` E2E Verification, IIS Deploy & Runbooks | 5 | `CP-10`, `CP-11`, `CP-12` | `VERIFIED` | `9c07e20` | `dotnet test` + `node tests/frontend_verification.mjs` | 61/61 backend/integration tests pass; frontend_verification.mjs passes; live HTTP smoke test verified; IIS deploy script & runbooks added |
+| `CP-14` Bulk DTOs & `ExpenseService` Bulk Methods | 6a | `CP-13` | `NOT_STARTED` | — | `dotnet test --filter BulkExpenseServiceTests` | Wave 6 (v1.1 Bulk Expense Editing) |
+| `CP-15` Bulk API Endpoints & HTTP RBAC Tests | 6b | `CP-14` | `NOT_STARTED` | — | `dotnet test --filter BulkExpenseApiTests` | Parallel Wave 6b |
+| `CP-16` Frontend API Client & Bulk Edit/Delete Modals | 6b | `CP-14` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 6b |
+| `CP-17` EventDetail Multi-Select & Sticky Action Bar | 6c | `CP-15`, `CP-16` | `NOT_STARTED` | — | `node --check` + `dotnet build` | |
+| `CP-18` Frontend Verification & Wave 6 Final Gate | 6d | `CP-17` | `NOT_STARTED` | — | `dotnet test` + `node tests/frontend_verification.mjs` | Wave 6 Final Release Gate |
