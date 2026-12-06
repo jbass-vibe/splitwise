@@ -109,6 +109,59 @@ assert.ok(expenseModalSource.includes('exp-payer'), 'expenseModal.js must includ
 assert.ok(expenseModalSource.includes('Split Between'), 'expenseModal.js must include Split Between attendee chips');
 console.log('✔ expenseModal.js verified: zero bank/card/account inputs.');
 
+// 5b. Verify bulkEditExpenseModal.js, api.js bulk methods, and eventDetailView.js bulk integration
+const bulkModalPath = path.join(jsRootDir, 'components/bulkEditExpenseModal.js');
+assert.ok(fs.existsSync(bulkModalPath), 'components/bulkEditExpenseModal.js must exist');
+assert.ok(jsFiles.includes(bulkModalPath), 'components/bulkEditExpenseModal.js must be included in syntax/XSS checks');
+
+const bulkEditModalSource = fs.readFileSync(bulkModalPath, 'utf8');
+for (const term of forbiddenBankTerms) {
+  assert.ok(
+    !new RegExp(`\\b${term}\\b`, 'i').test(bulkEditModalSource),
+    `bulkEditExpenseModal.js must NOT contain bank/card/account field or term "${term}"`
+  );
+}
+assert.ok(
+  bulkEditModalSource.includes('export function openBulkEditExpenseModal('),
+  'bulkEditExpenseModal.js must export openBulkEditExpenseModal'
+);
+assert.ok(
+  bulkEditModalSource.includes('export function openBulkDeleteExpensesModal('),
+  'bulkEditExpenseModal.js must export openBulkDeleteExpensesModal'
+);
+assert.ok(bulkEditModalSource.includes('bulk-exp-payer'), 'bulkEditExpenseModal.js must include #bulk-exp-payer');
+assert.ok(
+  bulkEditModalSource.includes('Change Participants / Splits'),
+  'bulkEditExpenseModal.js must include Change Participants / Splits section'
+);
+assert.ok(
+  bulkEditModalSource.includes('bulk-del-tombstone-scope'),
+  'bulkEditExpenseModal.js must include #bulk-del-tombstone-scope'
+);
+
+const apiBulkSource = fs.readFileSync(path.join(jsRootDir, 'api.js'), 'utf8');
+assert.ok(apiBulkSource.includes('bulkUpdateExpenses('), 'api.js must include bulkUpdateExpenses');
+assert.ok(apiBulkSource.includes('bulkDeleteExpenses('), 'api.js must include bulkDeleteExpenses');
+
+const eventDetailViewSource = fs.readFileSync(path.join(jsRootDir, 'views/eventDetailView.js'), 'utf8');
+assert.ok(
+  eventDetailViewSource.includes('openBulkEditExpenseModal'),
+  'views/eventDetailView.js must import openBulkEditExpenseModal'
+);
+assert.ok(
+  eventDetailViewSource.includes('openBulkDeleteExpensesModal'),
+  'views/eventDetailView.js must import openBulkDeleteExpensesModal'
+);
+assert.ok(
+  eventDetailViewSource.includes('bulk-action-bar'),
+  'views/eventDetailView.js must render .bulk-action-bar'
+);
+assert.ok(
+  eventDetailViewSource.includes('Select all visible expenses'),
+  'views/eventDetailView.js must render Select all visible expenses checkbox'
+);
+console.log('✔ bulkEditExpenseModal.js, api.js bulk methods, and eventDetailView.js bulk UI verified.');
+
 // 6. Verify Guest/Admin HTML, manifest.json, api.js CSRF, and router RBAC gates
 const indexHtml = fs.readFileSync(path.join(wwwrootDir, 'index.html'), 'utf8');
 assert.ok(indexHtml.includes('<link rel="manifest" href="/manifest.json">'), 'index.html must link /manifest.json');
