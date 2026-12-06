@@ -1,0 +1,31 @@
+# Checkpoint Execution & Resumability Tracker
+
+Use this ledger to track progress across implementation sessions, lightweight models, or parallel agent swarms.  
+**Rule:** A checkpoint may only be marked `VERIFIED` after its Verification Gate exits `0` and its atomic `[CP-XX]` commit is created.
+
+## Resume Protocol (After Token Limit or Agent Error)
+1. Run `git status` and `git log --oneline -n 15`.
+2. Compare committed `[CP-XX]` tags against the table below.
+3. If uncommitted partial edits remain from an interrupted checkpoint, either complete that checkpoint and run its Verification Gate, or reset uncommitted changes (`git checkout -- . && git clean -fd`) and restart only that checkpoint.
+4. Pick the next `NOT_STARTED` checkpoint(s) whose `Depends On` checkpoints are all `VERIFIED`.
+
+---
+
+## Checkpoint Status Table
+
+| Checkpoint | Wave | Depends On | Status | Commit SHA | Verification Gate | Notes |
+| :--- | :---: | :--- | :---: | :---: | :--- | :--- |
+| `CP-00` Solution, Models & Schema DDL | 0 | — | `NOT_STARTED` | — | `dotnet build Splitwise.sln` | |
+| `CP-01` SQLite Factory, Initializer & Backups | 0 | `CP-00` | `NOT_STARTED` | — | `dotnet test --filter DatabaseAndBackupTests` | |
+| `CP-02` Auth, Guest Context, CSRF & RateLimit | 1 | `CP-01` | `NOT_STARTED` | — | `dotnet test --filter AuthServiceTests` | Parallel Wave 1 |
+| `CP-03` Split Engine & Multi-Currency Service | 1 | `CP-01` | `NOT_STARTED` | — | `dotnet test --filter SplitAndCurrencyTests` | Parallel Wave 1 |
+| `CP-04` Min-Transfer Solver, Balances & Summaries | 1 | `CP-01` | `NOT_STARTED` | — | `dotnet test --filter BalanceAndDebtTests` | Parallel Wave 1 |
+| `CP-05` Chase/Amex/Citi CSV Parser & Rate Extract | 1 | `CP-00` | `NOT_STARTED` | — | `dotnet test --filter CsvParserServiceTests` | Parallel Wave 1 |
+| `CP-06` Attendee, Event & Expense Services | 2 | `CP-01`, `CP-03` | `NOT_STARTED` | — | `dotnet test --filter DomainServicesIntegrationTests` | Parallel Wave 2 |
+| `CP-07` Event-First CSV Staging & Commit Service | 2 | `CP-01`, `CP-03`, `CP-05` | `NOT_STARTED` | — | `dotnet test --filter CsvStagingIntegrationTests` | Parallel Wave 2 |
+| `CP-08` Modular API Endpoints & RBAC Tests | 3 | `CP-02`, `CP-04`, `CP-06`, `CP-07` | `NOT_STARTED` | — | `dotnet test Splitwise.sln` | |
+| `CP-09` Offline Frontend Shell, CSS & API Client | 4a | `CP-08` | `NOT_STARTED` | — | `node --check` + `dotnet build` | |
+| `CP-10` Events Dashboard & Global Attendees UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
+| `CP-11` Event Detail, Splits, Balances & Global UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
+| `CP-12` Admin CSV Staging & Admin Panel UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
+| `CP-13` E2E Verification, IIS Deploy & Runbooks | 5 | `CP-10`, `CP-11`, `CP-12` | `NOT_STARTED` | — | `dotnet test` + `node tests/frontend_verification.mjs` | Final Release Gate |

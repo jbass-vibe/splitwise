@@ -1,16 +1,18 @@
 # Local Splitwise
 
-A strictly local, offline event expense-splitting web application built to run on Windows 11 IIS alongside [`HomeBudget`](https://github.com/jbass-vibe/HomeBudget), with zero internet exposure.
+A strictly local, offline event expense-splitting web application built to run on Windows 11 IIS alongside [`HomeBudget`](https://github.com/jbass-vibe/HomeBudget), accessible on your private home Wi-Fi LAN with zero internet exposure.
 
 ## Current Project Status
 
-- **Phase:** Requirements Definition (`Draft v0.1`)
-- **Requirements Document:** [docs/requirements.md](docs/requirements.md)
+- **Phase:** Requirements Finalized (`v1.0`) & Implementation Plan Ready for Review (Pre-Code)
+- **Requirements Document (v1.0):** [docs/requirements.md](docs/requirements.md)
+- **Implementation Plan (Checkpointed & Swarm-Ready):** [docs/implementation_plan.md](docs/implementation_plan.md)
+- **Checkpoint Status Ledger:** [docs/checkpoint_status.md](docs/checkpoint_status.md)
 
 ## Planned Core Capabilities
 
-1. **Event-Based Expense Tracking:** Create and manage separate events (trips, dinners, outings) with independent expense logs and ledgers.
-2. **Global Attendee Database:** Maintain a reusable directory of people who can be assigned across multiple events, with per-event **Default Participant** flags.
-3. **Credit Card CSV Import & Manual Entry:** Import and review transactions from **Chase**, **American Express**, and **Citibank** CSV statements (using SQLite-persisted staging, deduplication, and skip/tombstone safety inspired by `HomeBudget`) alongside manual expense entry.
-4. **Flexible Fair Splitting:** Assign a **Payer** and **Participants** (pre-filled from event defaults) per expense with penny-exact accounting.
-5. **Automated Calculations & Settlements:** Compute exact per-attendee totals (paid, fair share, net owed/owing) and clear "who pays whom" settlement plans.
+1. **Event-Based Tracking & Guest Visibility:** Create events with independent ledgers; Admin controls which events are visible to frictionless **Guest** users on the private home LAN.
+2. **Global Attendee Database & Defaults:** Reusable attendee directory with per-event **Default Participant** toggles.
+3. **Admin-Only Event-First Credit Card CSV Import:** Import and stage **Chase**, **American Express**, and **Citibank** statements with fast filtering/removal of unrelated charges, deduplication/tombstones, and Admin-only source account tracking (completely hidden from Guests; manual entry/edit cares only about attendees).
+4. **Multi-Currency & Flexible Fair Splits:** Default equal splits plus exact/percent/share unequal splits in integer minor units, with automatic CSV exchange rate extraction, event average fallback, and manual rate entry.
+5. **Minimum-Payment Simplified Debts & Settlements:** Exact minimum-transfer settlement solver for both **per-event** and **cross-event global balances**, recorded per-event/global settlements, and one-click **Copy Text Summaries** for group texts.
