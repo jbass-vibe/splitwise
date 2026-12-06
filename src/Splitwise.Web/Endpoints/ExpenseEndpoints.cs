@@ -104,6 +104,46 @@ public static class ExpenseEndpoints
             }
         }).RequireAuthorization("AdminOnly");
 
+        group.MapPost("/expenses/bulk-update", async (
+            long id,
+            BulkUpdateExpensesRequest req,
+            ClaimsPrincipal principal,
+            ExpenseService expenseService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                bool isAdmin = AuthService.IsAdmin(principal);
+                var result = await expenseService.BulkUpdateExpensesAsync(id, req, isAdmin, ct);
+                return result is null
+                    ? Results.NotFound(new { error = $"Event {id} was not found." })
+                    : Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).AllowAnonymous();
+
+        group.MapPost("/expenses/bulk-delete", async (
+            long id,
+            BulkDeleteExpensesRequest req,
+            ExpenseService expenseService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var result = await expenseService.BulkDeleteExpensesAsync(id, req, ct);
+                return result is null
+                    ? Results.NotFound(new { error = $"Event {id} was not found." })
+                    : Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireAuthorization("AdminOnly");
+
         group.MapGet("/exchange-rates", async (
             long id,
             ClaimsPrincipal principal,
