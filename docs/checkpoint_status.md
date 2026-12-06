@@ -15,7 +15,7 @@ Use this ledger to track progress across implementation sessions, lightweight mo
 
 | Checkpoint | Wave | Depends On | Status | Commit SHA | Verification Gate | Notes |
 | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
-| `CP-00` Solution, Models & Schema DDL | 0 | — | `NOT_STARTED` | — | `dotnet build Splitwise.sln` | |
+| `CP-00` Solution, Models & Schema DDL | 0 | — | `VERIFIED` | — | `dotnet build Splitwise.sln` | Scaffolded .NET 10 solution, models, CurrencyCatalog, schema.sql |
 | `CP-01` SQLite Factory, Initializer & Backups | 0 | `CP-00` | `NOT_STARTED` | — | `dotnet test --filter DatabaseAndBackupTests` | |
 | `CP-02` Auth, Guest Context, CSRF & RateLimit | 1 | `CP-01` | `NOT_STARTED` | — | `dotnet test --filter AuthServiceTests` | Parallel Wave 1 |
 | `CP-03` Split Engine & Multi-Currency Service | 1 | `CP-01` | `NOT_STARTED` | — | `dotnet test --filter SplitAndCurrencyTests` | Parallel Wave 1 |

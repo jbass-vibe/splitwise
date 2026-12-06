@@ -1,0 +1,18 @@
+# Teamwork agent metadata
+.agents/
+
+# .NET build artifacts
+bin/
+obj/
+publish/
+TestResults/
+*.user
+
+# Visual Studio
+.vs/
+
+# SQLite databases and runtime secrets
+*.db
+*.db-wal
+*.db-shm
+setup-token.txt
