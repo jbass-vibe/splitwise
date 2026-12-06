@@ -12,6 +12,7 @@ import { openModal, closeModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { openExpenseModal } from '../components/expenseModal.js';
 import { openSettlementModal } from '../components/settlementModal.js';
+import { openBulkEditExpenseModal, openBulkDeleteExpensesModal } from '../components/bulkEditExpenseModal.js';
 
 function balanceClass(cents) {
     if (cents > 0) return 'balance-positive';
@@ -285,7 +286,8 @@ export async function renderEventDetailView(container, context) {
         expenses: [],
         balances: null,
         settlements: [],
-        exchangeRates: null
+        exchangeRates: null,
+        selectedExpenseIds: new Set()
     };
 
     async function loadAllData() {
@@ -604,11 +606,98 @@ export async function renderEventDetailView(container, context) {
             ])
             : null;
 
+        const bulkBarHost = el('div', {});
         const listHost = el('div', {});
+
+        function renderBulkActionBar(rows) {
+            clearEl(bulkBarHost);
+            if (state.selectedExpenseIds.size === 0 || rows.length === 0) {
+                return;
+            }
+
+            const selectedExpenses = rows.filter((r) => state.selectedExpenseIds.has(r.expenseId));
+            if (selectedExpenses.length === 0) {
+                return;
+            }
+
+            let totalUsdCents = 0;
+            let pendingRateCount = 0;
+            for (const exp of selectedExpenses) {
+                if (exp.signedBaseUsdCents !== null && exp.signedBaseUsdCents !== undefined) {
+                    totalUsdCents += exp.signedBaseUsdCents;
+                } else {
+                    pendingRateCount += 1;
+                }
+            }
+
+            const summaryNodes = [
+                el('strong', { className: 'bulk-action-count' }, `${selectedExpenses.length} selected`),
+                el('span', { className: 'bulk-action-total amount-cell' }, `Total: ${formatUsdCents(totalUsdCents)}`)
+            ];
+            if (pendingRateCount > 0) {
+                summaryNodes.push(
+                    el('span', { className: 'badge badge-warning' }, `(+ ${pendingRateCount} pending rate)`)
+                );
+            }
+
+            const actionButtons = [
+                el('button', {
+                    type: 'button',
+                    className: 'btn btn-sm btn-primary',
+                    onClick: () => openBulkEditExpenseModal({
+                        event: state.event,
+                        selectedExpenses,
+                        onSaved: async () => {
+                            state.selectedExpenseIds.clear();
+                            await refreshAndRender();
+                        }
+                    })
+                }, 'Bulk Edit'),
+                isAdmin
+                    ? el('button', {
+                        type: 'button',
+                        className: 'btn btn-sm btn-danger',
+                        onClick: () => openBulkDeleteExpensesModal({
+                            event: state.event,
+                            selectedExpenses,
+                            isAdmin,
+                            onDeleted: async () => {
+                                state.selectedExpenseIds.clear();
+                                await refreshAndRender();
+                            }
+                        })
+                    }, 'Bulk Delete')
+                    : null,
+                el('button', {
+                    type: 'button',
+                    className: 'btn btn-sm btn-secondary',
+                    onClick: () => {
+                        state.selectedExpenseIds.clear();
+                        renderExpenseRows();
+                    }
+                }, 'Clear')
+            ];
+
+            bulkBarHost.appendChild(
+                el('div', { className: 'bulk-action-bar', role: 'region', 'aria-label': 'Bulk expense actions' }, [
+                    el('div', { className: 'bulk-action-summary' }, summaryNodes),
+                    el('div', { className: 'bulk-action-buttons' }, actionButtons)
+                ])
+            );
+        }
 
         function renderExpenseRows() {
             clearEl(listHost);
             const rows = filteredExpenses();
+            const visibleIds = new Set(rows.map((r) => r.expenseId));
+            for (const id of state.selectedExpenseIds) {
+                if (!visibleIds.has(id)) {
+                    state.selectedExpenseIds.delete(id);
+                }
+            }
+
+            renderBulkActionBar(rows);
+
             if (rows.length === 0) {
                 listHost.appendChild(
                     el('div', { className: 'card empty-state' }, [
@@ -631,6 +720,26 @@ export async function renderEventDetailView(container, context) {
                 return;
             }
 
+            const selectedCount = rows.filter((r) => state.selectedExpenseIds.has(r.expenseId)).length;
+            const selectAllCheckbox = el('input', {
+                type: 'checkbox',
+                'aria-label': 'Select all visible expenses',
+                checked: selectedCount > 0 && selectedCount === rows.length,
+                onChange: (e) => {
+                    if (e.target.checked) {
+                        for (const r of rows) {
+                            state.selectedExpenseIds.add(r.expenseId);
+                        }
+                    } else {
+                        for (const r of rows) {
+                            state.selectedExpenseIds.delete(r.expenseId);
+                        }
+                    }
+                    renderExpenseRows();
+                }
+            });
+            selectAllCheckbox.indeterminate = selectedCount > 0 && selectedCount < rows.length;
+
             const tbody = el('tbody', {}, rows.map((exp) => {
                 const origFormatted = formatMinor(exp.signedOriginalAmountMinor, exp.originalCurrencyCode, currencies);
                 const usdFormatted = exp.signedBaseUsdCents !== null && exp.signedBaseUsdCents !== undefined
@@ -651,8 +760,24 @@ export async function renderEventDetailView(container, context) {
                 }
 
                 const splitNames = (exp.splits || []).map((s) => s.attendeeName).join(', ');
+                const isSelected = state.selectedExpenseIds.has(exp.expenseId);
 
-                return el('tr', {}, [
+                const rowCheckbox = el('input', {
+                    type: 'checkbox',
+                    checked: isSelected,
+                    'aria-label': `Select expense ${exp.title}`,
+                    onChange: (e) => {
+                        if (e.target.checked) {
+                            state.selectedExpenseIds.add(exp.expenseId);
+                        } else {
+                            state.selectedExpenseIds.delete(exp.expenseId);
+                        }
+                        renderExpenseRows();
+                    }
+                });
+
+                return el('tr', { className: isSelected ? 'expense-row-selected' : '' }, [
+                    el('td', { className: 'col-select' }, rowCheckbox),
                     el('td', { style: { whiteSpace: 'nowrap' } }, formatDate(exp.expenseDate)),
                     el('td', {}, [
                         el('div', { style: { fontWeight: '600' } }, exp.title),
@@ -703,6 +828,7 @@ export async function renderEventDetailView(container, context) {
                 el('div', { className: 'table-wrap' }, [
                     el('table', { className: 'data-table' }, [
                         el('thead', {}, el('tr', {}, [
+                            el('th', { className: 'col-select' }, selectAllCheckbox),
                             el('th', {}, 'Date'),
                             el('th', {}, 'Expense'),
                             el('th', {}, 'Paid By'),
@@ -725,6 +851,7 @@ export async function renderEventDetailView(container, context) {
                 accountSelect
             ])
         );
+        tabContainer.appendChild(bulkBarHost);
         tabContainer.appendChild(listHost);
         renderExpenseRows();
     }

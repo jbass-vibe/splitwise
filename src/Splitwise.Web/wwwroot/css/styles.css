@@ -909,6 +909,81 @@ a:hover {
     flex-wrap: wrap;
 }
 
+/* Bulk Selection & Action Bar */
+.data-table th.col-select,
+.data-table td.col-select {
+    width: 40px;
+    text-align: center;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+}
+
+.data-table .col-select input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    accent-color: var(--brand-primary);
+    vertical-align: middle;
+}
+
+.data-table tbody tr.expense-row-selected,
+.data-table tbody tr.expense-row-selected:hover {
+    background: var(--brand-primary-soft);
+}
+
+.bulk-action-bar {
+    position: sticky;
+    top: 58px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.7rem 1rem;
+    margin-bottom: 0.85rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--brand-primary);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.bulk-action-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.bulk-action-count {
+    color: #065F46;
+    font-size: 0.94rem;
+}
+
+.bulk-action-total {
+    color: var(--text-primary);
+    font-size: 0.9rem;
+}
+
+.bulk-action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.bulk-section {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bulk-section:has(> .form-check input[type="checkbox"]:checked) {
+    border-color: var(--brand-primary);
+    background: #F9FEFC;
+}
+
 /* Mobile Responsive Breakpoints */
 @media (max-width: 768px) {
     .header-inner {
@@ -928,6 +1003,18 @@ a:hover {
 
     .card-grid {
         grid-template-columns: 1fr;
+    }
+
+    .bulk-action-bar {
+        top: 94px;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.55rem;
+        padding: 0.65rem 0.8rem;
+    }
+
+    .bulk-action-buttons {
+        justify-content: flex-start;
     }
 
     .modal-backdrop {
@@ -952,5 +1039,9 @@ a:hover {
 
     .stat-grid {
         grid-template-columns: 1fr 1fr;
+    }
+
+    .bulk-action-buttons .btn {
+        flex: 1 1 auto;
     }
 }
