@@ -21,8 +21,8 @@ Use this ledger to track progress across implementation sessions, lightweight mo
 | `CP-03` Split Engine & Multi-Currency Service | 1 | `CP-01` | `VERIFIED` | `pending` | `dotnet test --filter SplitAndCurrencyTests` | 10/10 tests pass; penny-exact Equal/Exact/Percent/Shares & 3-tier currency rate waterfall |
 | `CP-04` Min-Transfer Solver, Balances & Summaries | 1 | `CP-01` | `VERIFIED` | `pending` | `dotnet test --filter BalanceAndDebtTests` | 9/9 tests pass; exact bitmask min-transfer solver, event/global balances, settlements & text/CSV summaries |
 | `CP-05` Chase/Amex/Citi CSV Parser & Rate Extract | 1 | `CP-00` | `VERIFIED` | `pending` | `dotnet test --filter CsvParserServiceTests` | 11/11 tests pass; Chase/Amex/Citi auto-detect, sign normalization, FX extraction & sample CSVs |
-| `CP-06` Attendee, Event & Expense Services | 2 | `CP-01`, `CP-03` | `VERIFIED` | `pending` | `dotnet test --filter DomainServicesIntegrationTests` | 6/6 tests pass; Attendee, Event & Expense services with Guest privacy projection |
-| `CP-07` Event-First CSV Staging & Commit Service | 2 | `CP-01`, `CP-03`, `CP-05` | `NOT_STARTED` | — | `dotnet test --filter CsvStagingIntegrationTests` | Parallel Wave 2 |
+| `CP-06` Attendee, Event & Expense Services | 2 | `CP-01`, `CP-03` | `VERIFIED` | `ba7751d` | `dotnet test --filter DomainServicesIntegrationTests` | 6/6 tests pass; Attendee, Event & Expense services with Guest privacy projection |
+| `CP-07` Event-First CSV Staging & Commit Service | 2 | `CP-01`, `CP-03`, `CP-05` | `VERIFIED` | `pending` | `dotnet test --filter CsvStagingIntegrationTests` | 6/6 tests pass; event-first CSV staging, import account presets & atomic commit |
 | `CP-08` Modular API Endpoints & RBAC Tests | 3 | `CP-02`, `CP-04`, `CP-06`, `CP-07` | `NOT_STARTED` | — | `dotnet test Splitwise.sln` | |
 | `CP-09` Offline Frontend Shell, CSS & API Client | 4a | `CP-08` | `NOT_STARTED` | — | `node --check` + `dotnet build` | |
 | `CP-10` Events Dashboard & Global Attendees UI | 4b | `CP-09` | `NOT_STARTED` | — | `node --check` (owned JS) | Parallel Wave 4b |
