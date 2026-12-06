@@ -188,6 +188,18 @@ export const api = {
         const query = buildQuery({ tombstoneScope });
         return request(`/api/events/${eventId}/expenses/${expenseId}${query}`, { method: 'DELETE' });
     },
+    bulkUpdateExpenses(eventId, payload) {
+        return request(`/api/events/${eventId}/expenses/bulk-update`, {
+            method: 'POST',
+            body: payload
+        });
+    },
+    bulkDeleteExpenses(eventId, payload) {
+        return request(`/api/events/${eventId}/expenses/bulk-delete`, {
+            method: 'POST',
+            body: payload
+        });
+    },
     getEventExchangeRates(eventId) {
         return request(`/api/events/${eventId}/exchange-rates`);
     },
