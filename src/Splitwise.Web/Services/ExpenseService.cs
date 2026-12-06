@@ -684,6 +684,626 @@ public sealed class ExpenseService
         return true;
     }
 
+    public async Task<BulkUpdateExpensesResultDto?> BulkUpdateExpensesAsync(
+        long eventId,
+        BulkUpdateExpensesRequest request,
+        bool isAdmin,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.ExpenseIds is null || request.ExpenseIds.Count == 0)
+        {
+            throw new ArgumentException("At least one ExpenseId is required.", nameof(request));
+        }
+
+        if (request.ExpenseIds.Any(id => id <= 0))
+        {
+            throw new ArgumentException("All ExpenseIds must be positive.", nameof(request));
+        }
+
+        long[] expenseIds = request.ExpenseIds.Distinct().ToArray();
+
+        bool hasMutation = request.PayerAttendeeId.HasValue
+            || request.Category is not null
+            || request.ExpenseDate is not null
+            || request.ExpenseType is not null
+            || request.NotesMode is not null
+            || request.SplitUpdate is not null;
+
+        if (!hasMutation)
+        {
+            throw new ArgumentException("At least one field to update must be specified.", nameof(request));
+        }
+
+        string? normalizedCategory = request.Category is not null
+            ? NormalizeCategory(request.Category)
+            : null;
+        string? normalizedExpenseDate = request.ExpenseDate is not null
+            ? NormalizeRequiredDate(request.ExpenseDate)
+            : null;
+        string? normalizedExpenseType = request.ExpenseType is not null
+            ? NormalizeRequiredExpenseType(request.ExpenseType)
+            : null;
+        string? normalizedNotesMode = request.NotesMode is not null
+            ? NormalizeNotesMode(request.NotesMode)
+            : null;
+        string? normalizedNotes = normalizedNotesMode is "Replace" or "Append"
+            ? NormalizeOptionalText(request.Notes)
+            : null;
+
+        if (normalizedNotesMode == "Append" && normalizedNotes is null)
+        {
+            throw new ArgumentException("Notes text is required when NotesMode is Append.", nameof(request));
+        }
+
+        string? splitAction = null;
+        string? replaceSplitMode = null;
+        long[]? targetAttendeeIds = null;
+
+        if (request.SplitUpdate is not null)
+        {
+            splitAction = NormalizeBulkSplitAction(request.SplitUpdate.Action);
+
+            if (splitAction == "Replace")
+            {
+                replaceSplitMode = SplitCalculatorService.NormalizeSplitMode(request.SplitUpdate.SplitMode);
+                if (replaceSplitMode == "Exact")
+                {
+                    throw new ArgumentException(
+                        "Bulk split Replace does not support Exact mode. Use Equal, Percent, or Shares.",
+                        nameof(request));
+                }
+
+                if (request.SplitUpdate.Splits is null || request.SplitUpdate.Splits.Count == 0)
+                {
+                    throw new ArgumentException(
+                        "Splits are required when SplitUpdate Action is Replace.",
+                        nameof(request));
+                }
+
+                if (request.SplitUpdate.Splits.Any(s => s.AttendeeId <= 0))
+                {
+                    throw new ArgumentException("All split AttendeeIds must be positive.", nameof(request));
+                }
+
+                targetAttendeeIds = request.SplitUpdate.Splits.Select(s => s.AttendeeId).Distinct().ToArray();
+                if (targetAttendeeIds.Length != request.SplitUpdate.Splits.Count)
+                {
+                    throw new ArgumentException("Duplicate AttendeeId found in Splits.", nameof(request));
+                }
+            }
+            else
+            {
+                if (request.SplitUpdate.AttendeeIds is null || request.SplitUpdate.AttendeeIds.Count == 0)
+                {
+                    throw new ArgumentException(
+                        $"AttendeeIds are required when SplitUpdate Action is {splitAction}.",
+                        nameof(request));
+                }
+
+                if (request.SplitUpdate.AttendeeIds.Any(id => id <= 0))
+                {
+                    throw new ArgumentException("All AttendeeIds must be positive.", nameof(request));
+                }
+
+                targetAttendeeIds = request.SplitUpdate.AttendeeIds.Distinct().ToArray();
+            }
+        }
+
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition("BEGIN IMMEDIATE;", cancellationToken: ct));
+
+        try
+        {
+            var ev = await conn.QuerySingleOrDefaultAsync<EventVisibilityRow>(
+                new CommandDefinition(
+                    "SELECT EventId, IsGuestVisible FROM Events WHERE EventId = @EventId;",
+                    new { EventId = eventId },
+                    cancellationToken: ct));
+
+            if (ev is null || (!isAdmin && !ev.IsGuestVisible))
+            {
+                await conn.ExecuteAsync(new CommandDefinition("ROLLBACK;", cancellationToken: CancellationToken.None));
+                return null;
+            }
+
+            if (request.PayerAttendeeId.HasValue)
+            {
+                await EnsureAttendeeExistsAsync(conn, request.PayerAttendeeId.Value, "PayerAttendeeId", ct);
+                await EnsureEventAttendeesAssignedAsync(conn, eventId, [request.PayerAttendeeId.Value], ct);
+            }
+
+            if (splitAction is "Replace" or "AddAttendees")
+            {
+                await EnsureAttendeesExistAsync(conn, targetAttendeeIds!, ct);
+                await EnsureEventAttendeesAssignedAsync(conn, eventId, targetAttendeeIds!, ct);
+            }
+
+            var loadedExpenses = (await conn.QueryAsync<ExpenseEntity>(
+                new CommandDefinition(
+                    "SELECT * FROM Expenses WHERE EventId = @EventId AND ExpenseId IN @ExpenseIds;",
+                    new { EventId = eventId, ExpenseIds = expenseIds },
+                    cancellationToken: ct))).ToList();
+
+            if (loadedExpenses.Count != expenseIds.Length)
+            {
+                throw new ArgumentException("One or more ExpenseIds do not exist or do not belong to this event.");
+            }
+
+            var existingSplitRows = (await conn.QueryAsync<ExpenseSplitEntity>(
+                new CommandDefinition(
+                    "SELECT * FROM ExpenseSplits WHERE ExpenseId IN @ExpenseIds ORDER BY ExpenseId ASC, AttendeeId ASC;",
+                    new { ExpenseIds = expenseIds },
+                    cancellationToken: ct))).ToList();
+
+            var splitsByExpense = existingSplitRows
+                .GroupBy(s => s.ExpenseId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var updates = new List<(
+                long ExpenseId,
+                long PayerAttendeeId,
+                string ExpenseDate,
+                string Category,
+                string ExpenseType,
+                string SplitMode,
+                long SignedOriginalAmountMinor,
+                long? SignedBaseUsdCents,
+                string? Notes,
+                IReadOnlyList<CalculatedSplit>? Splits)>(loadedExpenses.Count);
+
+            foreach (var exp in loadedExpenses)
+            {
+                long newPayerId = request.PayerAttendeeId ?? exp.PayerAttendeeId;
+                string newCategory = normalizedCategory ?? exp.Category;
+                string newExpenseDate = normalizedExpenseDate ?? exp.ExpenseDate;
+                string newExpenseType = normalizedExpenseType ?? exp.ExpenseType;
+
+                long targetSign = newExpenseType == "Refund" ? -1L : 1L;
+                long newSignedOriginal = Math.Abs(exp.SignedOriginalAmountMinor) * targetSign;
+                long? newSignedBaseUsd = exp.SignedBaseUsdCents.HasValue
+                    ? Math.Abs(exp.SignedBaseUsdCents.Value) * targetSign
+                    : null;
+                bool signFlipped = newSignedOriginal != exp.SignedOriginalAmountMinor;
+
+                string? newNotes = normalizedNotesMode switch
+                {
+                    "Replace" => normalizedNotes,
+                    "Clear" => null,
+                    "Append" => string.IsNullOrWhiteSpace(exp.Notes)
+                        ? normalizedNotes
+                        : $"{exp.Notes}\n{normalizedNotes}",
+                    _ => exp.Notes
+                };
+
+                var existingSplits = splitsByExpense.TryGetValue(exp.ExpenseId, out var list)
+                    ? list
+                    : [];
+
+                string newSplitMode = exp.SplitMode;
+                IReadOnlyList<CalculatedSplit>? calculatedSplits = null;
+
+                if (splitAction == "Replace")
+                {
+                    newSplitMode = replaceSplitMode!;
+                    calculatedSplits = _splitCalculator.CalculateDualCurrencySplits(
+                        newSplitMode,
+                        newSignedOriginal,
+                        newSignedBaseUsd,
+                        request.SplitUpdate!.Splits!);
+                }
+                else if (splitAction == "AddAttendees")
+                {
+                    var existingByAttendee = existingSplits.ToDictionary(s => s.AttendeeId);
+                    var unionAttendeeIds = existingSplits
+                        .Select(s => s.AttendeeId)
+                        .Concat(targetAttendeeIds!)
+                        .Distinct()
+                        .OrderBy(id => id)
+                        .ToList();
+
+                    List<SplitInputDto> inputs;
+                    if (string.Equals(exp.SplitMode, "Shares", StringComparison.Ordinal))
+                    {
+                        newSplitMode = "Shares";
+                        inputs = unionAttendeeIds
+                            .Select(id => new SplitInputDto(
+                                id,
+                                existingByAttendee.TryGetValue(id, out var existingSplit)
+                                    ? existingSplit.SplitInputValue ?? 1m
+                                    : 1m))
+                            .ToList();
+                    }
+                    else
+                    {
+                        newSplitMode = "Equal";
+                        inputs = unionAttendeeIds
+                            .Select(id => new SplitInputDto(id, null))
+                            .ToList();
+                    }
+
+                    calculatedSplits = _splitCalculator.CalculateDualCurrencySplits(
+                        newSplitMode,
+                        newSignedOriginal,
+                        newSignedBaseUsd,
+                        inputs);
+                }
+                else if (splitAction == "RemoveAttendees")
+                {
+                    var removeSet = targetAttendeeIds!.ToHashSet();
+                    var remaining = existingSplits
+                        .Where(s => !removeSet.Contains(s.AttendeeId))
+                        .ToList();
+
+                    if (remaining.Count == 0)
+                    {
+                        throw new ArgumentException(
+                            $"Removing attendees would leave expense '{exp.Title}' (ID {exp.ExpenseId}) with 0 participants.");
+                    }
+
+                    List<SplitInputDto> inputs;
+                    if (string.Equals(exp.SplitMode, "Shares", StringComparison.Ordinal))
+                    {
+                        newSplitMode = "Shares";
+                        inputs = remaining
+                            .Select(s => new SplitInputDto(s.AttendeeId, s.SplitInputValue ?? 1m))
+                            .ToList();
+                    }
+                    else
+                    {
+                        newSplitMode = "Equal";
+                        inputs = remaining
+                            .Select(s => new SplitInputDto(s.AttendeeId, null))
+                            .ToList();
+                    }
+
+                    calculatedSplits = _splitCalculator.CalculateDualCurrencySplits(
+                        newSplitMode,
+                        newSignedOriginal,
+                        newSignedBaseUsd,
+                        inputs);
+                }
+                else if (signFlipped)
+                {
+                    calculatedSplits = existingSplits
+                        .Select(s => new CalculatedSplit(
+                            s.AttendeeId,
+                            -s.ShareOriginalMinor,
+                            s.ShareBaseUsdCents.HasValue ? -s.ShareBaseUsdCents.Value : null,
+                            s.SplitInputValue))
+                        .ToList();
+                }
+
+                updates.Add((
+                    exp.ExpenseId,
+                    newPayerId,
+                    newExpenseDate,
+                    newCategory,
+                    newExpenseType,
+                    newSplitMode,
+                    newSignedOriginal,
+                    newSignedBaseUsd,
+                    newNotes,
+                    calculatedSplits));
+            }
+
+            foreach (var upd in updates)
+            {
+                // Attendee-focused fields ONLY: never touch SourceType, SourceInstitution,
+                // SourceAccountLabel, RawDescription, DedupHash, or UploadBatchId on bulk edit.
+                await conn.ExecuteAsync(
+                    new CommandDefinition(
+                        """
+                        UPDATE Expenses
+                        SET PayerAttendeeId = @PayerAttendeeId,
+                            ExpenseDate = @ExpenseDate,
+                            Category = @Category,
+                            ExpenseType = @ExpenseType,
+                            SplitMode = @SplitMode,
+                            SignedOriginalAmountMinor = @SignedOriginalAmountMinor,
+                            SignedBaseUsdCents = @SignedBaseUsdCents,
+                            Notes = @Notes,
+                            UpdatedAt = datetime('now')
+                        WHERE ExpenseId = @ExpenseId AND EventId = @EventId;
+                        """,
+                        new
+                        {
+                            upd.ExpenseId,
+                            EventId = eventId,
+                            upd.PayerAttendeeId,
+                            upd.ExpenseDate,
+                            upd.Category,
+                            upd.ExpenseType,
+                            upd.SplitMode,
+                            upd.SignedOriginalAmountMinor,
+                            upd.SignedBaseUsdCents,
+                            upd.Notes
+                        },
+                        cancellationToken: ct));
+
+                if (upd.Splits is not null)
+                {
+                    await conn.ExecuteAsync(
+                        new CommandDefinition(
+                            "DELETE FROM ExpenseSplits WHERE ExpenseId = @ExpenseId;",
+                            new { upd.ExpenseId },
+                            cancellationToken: ct));
+
+                    foreach (var split in upd.Splits)
+                    {
+                        await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                """
+                                INSERT INTO ExpenseSplits (
+                                    ExpenseId, AttendeeId, ShareOriginalMinor, ShareBaseUsdCents, SplitInputValue
+                                ) VALUES (
+                                    @ExpenseId, @AttendeeId, @ShareOriginalMinor, @ShareBaseUsdCents, @SplitInputValue
+                                );
+                                """,
+                                new
+                                {
+                                    upd.ExpenseId,
+                                    split.AttendeeId,
+                                    split.ShareOriginalMinor,
+                                    split.ShareBaseUsdCents,
+                                    split.SplitInputValue
+                                },
+                                cancellationToken: ct));
+                    }
+                }
+            }
+
+            await conn.ExecuteAsync(new CommandDefinition("COMMIT;", cancellationToken: ct));
+        }
+        catch
+        {
+            try
+            {
+                await conn.ExecuteAsync(new CommandDefinition("ROLLBACK;", cancellationToken: CancellationToken.None));
+            }
+            catch
+            {
+                // Ignore rollback failure on already-aborted connection
+            }
+
+            throw;
+        }
+
+        _logger.LogInformation("Bulk updated {Count} expenses in event {EventId}", expenseIds.Length, eventId);
+        await _backupService.RequestBackupAsync("bulk_expense_update", isMajorOperation: false, ct);
+
+        var updatedRows = (await conn.QueryAsync<ExpenseRow>(
+            new CommandDefinition(
+                """
+                SELECT
+                    e.ExpenseId,
+                    e.EventId,
+                    e.PayerAttendeeId,
+                    pa.FullName AS PayerName,
+                    e.ExpenseDate,
+                    e.Title,
+                    e.Category,
+                    e.ExpenseType,
+                    e.SplitMode,
+                    e.OriginalCurrencyCode,
+                    e.SignedOriginalAmountMinor,
+                    e.ExchangeRateToUsd,
+                    e.RateSource,
+                    e.SignedBaseUsdCents,
+                    e.Notes,
+                    e.SourceType,
+                    e.SourceInstitution,
+                    e.SourceAccountLabel,
+                    e.RawDescription,
+                    e.DedupHash,
+                    e.UploadBatchId,
+                    e.CreatedAt,
+                    e.UpdatedAt
+                FROM Expenses e
+                INNER JOIN Attendees pa ON pa.AttendeeId = e.PayerAttendeeId
+                WHERE e.EventId = @EventId AND e.ExpenseId IN @ExpenseIds
+                ORDER BY e.ExpenseDate DESC, e.ExpenseId DESC;
+                """,
+                new { EventId = eventId, ExpenseIds = expenseIds },
+                cancellationToken: ct))).ToList();
+
+        var reloadedSplits = (await conn.QueryAsync<ExpenseSplitRow>(
+            new CommandDefinition(
+                """
+                SELECT
+                    es.ExpenseSplitId,
+                    es.ExpenseId,
+                    es.AttendeeId,
+                    a.FullName AS AttendeeName,
+                    a.AvatarColor,
+                    es.ShareOriginalMinor,
+                    es.ShareBaseUsdCents,
+                    es.SplitInputValue
+                FROM ExpenseSplits es
+                INNER JOIN Attendees a ON a.AttendeeId = es.AttendeeId
+                WHERE es.ExpenseId IN @ExpenseIds
+                ORDER BY es.AttendeeId ASC;
+                """,
+                new { ExpenseIds = expenseIds },
+                cancellationToken: ct))).ToList();
+
+        var reloadedSplitsByExpense = reloadedSplits
+            .GroupBy(s => s.ExpenseId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<ExpenseSplitDto>)g.Select(MapSplitToDto).ToList());
+
+        var dtos = updatedRows
+            .Select(e => MapExpenseToDto(
+                e,
+                reloadedSplitsByExpense.TryGetValue(e.ExpenseId, out var splits) ? splits : [],
+                isAdmin))
+            .ToList();
+
+        return new BulkUpdateExpensesResultDto(dtos.Count, dtos);
+    }
+
+    public async Task<BulkDeleteExpensesResultDto?> BulkDeleteExpensesAsync(
+        long eventId,
+        BulkDeleteExpensesRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        string normalizedScope = NormalizeTombstoneScope(request.TombstoneScope);
+
+        if (request.ExpenseIds is null || request.ExpenseIds.Count == 0)
+        {
+            throw new ArgumentException("At least one ExpenseId is required.", nameof(request));
+        }
+
+        if (request.ExpenseIds.Any(id => id <= 0))
+        {
+            throw new ArgumentException("All ExpenseIds must be positive.", nameof(request));
+        }
+
+        long[] expenseIds = request.ExpenseIds.Distinct().ToArray();
+
+        await using var conn = await _connectionFactory.CreateOpenConnectionAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition("BEGIN IMMEDIATE;", cancellationToken: ct));
+
+        int deletedCount;
+        int tombstonedCount = 0;
+
+        try
+        {
+            var ev = await conn.QuerySingleOrDefaultAsync<EventVisibilityRow>(
+                new CommandDefinition(
+                    "SELECT EventId, IsGuestVisible FROM Events WHERE EventId = @EventId;",
+                    new { EventId = eventId },
+                    cancellationToken: ct));
+
+            if (ev is null)
+            {
+                await conn.ExecuteAsync(new CommandDefinition("ROLLBACK;", cancellationToken: CancellationToken.None));
+                return null;
+            }
+
+            var loadedExpenses = (await conn.QueryAsync<ExpenseEntity>(
+                new CommandDefinition(
+                    "SELECT * FROM Expenses WHERE EventId = @EventId AND ExpenseId IN @ExpenseIds;",
+                    new { EventId = eventId, ExpenseIds = expenseIds },
+                    cancellationToken: ct))).ToList();
+
+            if (loadedExpenses.Count != expenseIds.Length)
+            {
+                throw new ArgumentException("One or more ExpenseIds do not exist or do not belong to this event.");
+            }
+
+            if (normalizedScope != "none")
+            {
+                foreach (var existing in loadedExpenses)
+                {
+                    if (string.IsNullOrWhiteSpace(existing.DedupHash))
+                    {
+                        continue;
+                    }
+
+                    string institution = existing.SourceInstitution ?? "Manual";
+                    string rawDescription = existing.RawDescription ?? existing.Title;
+                    long amountUsdCents = existing.SignedBaseUsdCents ?? existing.SignedOriginalAmountMinor;
+
+                    if (normalizedScope == "event")
+                    {
+                        int inserted = await conn.ExecuteAsync(
+                            new CommandDefinition(
+                                """
+                                INSERT INTO DeletedTransactionHashes (
+                                    DedupHash, EventId, Institution, AccountLabel, RawDescription, TransactionDate, AmountUsdCents
+                                ) VALUES (
+                                    @DedupHash, @EventId, @Institution, @AccountLabel, @RawDescription, @TransactionDate, @AmountUsdCents
+                                )
+                                ON CONFLICT(DedupHash, EventId) DO NOTHING;
+                                """,
+                                new
+                                {
+                                    existing.DedupHash,
+                                    EventId = eventId,
+                                    Institution = institution,
+                                    AccountLabel = existing.SourceAccountLabel,
+                                    RawDescription = rawDescription,
+                                    TransactionDate = existing.ExpenseDate,
+                                    AmountUsdCents = amountUsdCents
+                                },
+                                cancellationToken: ct));
+
+                        tombstonedCount += inserted;
+                    }
+                    else
+                    {
+                        long existingGlobal = await conn.ExecuteScalarAsync<long>(
+                            new CommandDefinition(
+                                "SELECT COUNT(*) FROM DeletedTransactionHashes WHERE DedupHash = @DedupHash AND EventId IS NULL;",
+                                new { existing.DedupHash },
+                                cancellationToken: ct));
+
+                        if (existingGlobal == 0)
+                        {
+                            await conn.ExecuteAsync(
+                                new CommandDefinition(
+                                    """
+                                    INSERT INTO DeletedTransactionHashes (
+                                        DedupHash, EventId, Institution, AccountLabel, RawDescription, TransactionDate, AmountUsdCents
+                                    ) VALUES (
+                                        @DedupHash, NULL, @Institution, @AccountLabel, @RawDescription, @TransactionDate, @AmountUsdCents
+                                    );
+                                    """,
+                                    new
+                                    {
+                                        existing.DedupHash,
+                                        Institution = institution,
+                                        AccountLabel = existing.SourceAccountLabel,
+                                        RawDescription = rawDescription,
+                                        TransactionDate = existing.ExpenseDate,
+                                        AmountUsdCents = amountUsdCents
+                                    },
+                                    cancellationToken: ct));
+
+                            tombstonedCount++;
+                        }
+                    }
+                }
+            }
+
+            deletedCount = await conn.ExecuteAsync(
+                new CommandDefinition(
+                    "DELETE FROM Expenses WHERE EventId = @EventId AND ExpenseId IN @ExpenseIds;",
+                    new { EventId = eventId, ExpenseIds = expenseIds },
+                    cancellationToken: ct));
+
+            await conn.ExecuteAsync(new CommandDefinition("COMMIT;", cancellationToken: ct));
+        }
+        catch
+        {
+            try
+            {
+                await conn.ExecuteAsync(new CommandDefinition("ROLLBACK;", cancellationToken: CancellationToken.None));
+            }
+            catch
+            {
+                // Ignore rollback failure on already-aborted connection
+            }
+
+            throw;
+        }
+
+        _logger.LogInformation(
+            "Bulk deleted {DeletedCount} expenses in event {EventId} (tombstoneScope={Scope}, tombstoned={TombstonedCount})",
+            deletedCount,
+            eventId,
+            normalizedScope,
+            tombstonedCount);
+        await _backupService.RequestBackupAsync("bulk_expense_delete", isMajorOperation: true, ct);
+
+        return new BulkDeleteExpensesResultDto(deletedCount, tombstonedCount);
+    }
+
     private static async Task<IReadOnlyList<SplitInputDto>> ResolveSplitInputsAsync(
         SqliteConnection conn,
         long eventId,
@@ -753,6 +1373,25 @@ public sealed class ExpenseService
         if (foundCount != distinctIds.Length)
         {
             throw new ArgumentException("One or more split participant AttendeeIds do not exist.");
+        }
+    }
+
+    private static async Task EnsureEventAttendeesAssignedAsync(
+        SqliteConnection conn,
+        long eventId,
+        long[] attendeeIds,
+        CancellationToken ct)
+    {
+        foreach (long attendeeId in attendeeIds.Distinct())
+        {
+            await conn.ExecuteAsync(
+                new CommandDefinition(
+                    """
+                    INSERT OR IGNORE INTO EventAttendees (EventId, AttendeeId, IsDefaultParticipant)
+                    VALUES (@EventId, @AttendeeId, 0);
+                    """,
+                    new { EventId = eventId, AttendeeId = attendeeId },
+                    cancellationToken: ct));
         }
     }
 
@@ -843,6 +1482,52 @@ public sealed class ExpenseService
             "expense" => "Expense",
             "refund" => "Refund",
             _ => throw new ArgumentException($"Unsupported ExpenseType '{expenseType}'. Must be Expense or Refund.", nameof(expenseType))
+        };
+    }
+
+    private static string NormalizeRequiredExpenseType(string? expenseType)
+    {
+        if (string.IsNullOrWhiteSpace(expenseType))
+        {
+            throw new ArgumentException("ExpenseType cannot be empty when specified.", nameof(expenseType));
+        }
+
+        return NormalizeExpenseType(expenseType);
+    }
+
+    private static string NormalizeNotesMode(string? notesMode)
+    {
+        if (string.IsNullOrWhiteSpace(notesMode))
+        {
+            throw new ArgumentException("NotesMode cannot be empty when specified.", nameof(notesMode));
+        }
+
+        return notesMode.Trim().ToLowerInvariant() switch
+        {
+            "replace" => "Replace",
+            "append" => "Append",
+            "clear" => "Clear",
+            _ => throw new ArgumentException(
+                $"Unsupported NotesMode '{notesMode}'. Must be Replace, Append, or Clear.",
+                nameof(notesMode))
+        };
+    }
+
+    private static string NormalizeBulkSplitAction(string? action)
+    {
+        if (string.IsNullOrWhiteSpace(action))
+        {
+            throw new ArgumentException("SplitUpdate Action is required.", nameof(action));
+        }
+
+        return action.Trim().ToLowerInvariant() switch
+        {
+            "replace" => "Replace",
+            "addattendees" => "AddAttendees",
+            "removeattendees" => "RemoveAttendees",
+            _ => throw new ArgumentException(
+                $"Unsupported SplitUpdate Action '{action}'. Must be Replace, AddAttendees, or RemoveAttendees.",
+                nameof(action))
         };
     }
 

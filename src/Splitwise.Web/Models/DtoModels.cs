@@ -408,3 +408,32 @@ public sealed record SecurityAuditLogDto(
     string? ActorUsername,
     string? SourceIp,
     string? Details);
+
+// --- Bulk Expense DTOs ---
+public sealed record BulkSplitUpdateDto(
+    string Action, // "Replace" | "AddAttendees" | "RemoveAttendees"
+    string? SplitMode, // Required when Action == "Replace": "Equal" | "Percent" | "Shares" (reject "Exact")
+    IReadOnlyList<SplitInputDto>? Splits, // Required for "Replace"
+    IReadOnlyList<long>? AttendeeIds); // Required for "AddAttendees" or "RemoveAttendees"
+
+public sealed record BulkUpdateExpensesRequest(
+    IReadOnlyList<long> ExpenseIds,
+    long? PayerAttendeeId = null,
+    string? Category = null,
+    string? ExpenseDate = null,
+    string? ExpenseType = null, // "Expense" | "Refund"
+    string? NotesMode = null,   // null | "Replace" | "Append" | "Clear"
+    string? Notes = null,
+    BulkSplitUpdateDto? SplitUpdate = null);
+
+public sealed record BulkDeleteExpensesRequest(
+    IReadOnlyList<long> ExpenseIds,
+    string TombstoneScope = "none"); // "none" | "event" | "global"
+
+public sealed record BulkUpdateExpensesResultDto(
+    int UpdatedCount,
+    IReadOnlyList<ExpenseResponseDto> Expenses);
+
+public sealed record BulkDeleteExpensesResultDto(
+    int DeletedCount,
+    int TombstonedCount);
