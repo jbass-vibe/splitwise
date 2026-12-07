@@ -647,6 +647,42 @@ a:hover {
     white-space: nowrap;
 }
 
+.sort-header-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+}
+
+.sort-header-btn:hover {
+    color: var(--text-primary);
+}
+
+.sort-header-active {
+    color: var(--primary);
+}
+
+.sort-header-right {
+    justify-content: flex-end;
+    width: 100%;
+}
+
+.sort-indicator {
+    font-size: 0.7rem;
+    opacity: 0.7;
+}
+
+.sort-header-active .sort-indicator {
+    opacity: 1;
+}
+
 .data-table tbody tr:last-child td {
     border-bottom: none;
 }

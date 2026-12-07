@@ -282,6 +282,10 @@ export async function renderEventDetailView(container, context) {
             category: '',
             sourceAccount: ''
         },
+        sort: {
+            field: 'date',
+            direction: 'desc'
+        },
         event: null,
         expenses: [],
         balances: null,
@@ -331,6 +335,13 @@ export async function renderEventDetailView(container, context) {
         return;
     }
 
+    function comparableAmount(exp) {
+        if (exp.signedBaseUsdCents !== null && exp.signedBaseUsdCents !== undefined) {
+            return exp.signedBaseUsdCents;
+        }
+        return exp.signedOriginalAmountMinor ?? 0;
+    }
+
     function filteredExpenses() {
         const q = state.filters.search.trim().toLowerCase();
         const payerId = state.filters.payerAttendeeId ? Number(state.filters.payerAttendeeId) : null;
@@ -338,7 +349,7 @@ export async function renderEventDetailView(container, context) {
         const cat = state.filters.category;
         const acct = state.filters.sourceAccount;
 
-        return state.expenses.filter((exp) => {
+        const filtered = state.expenses.filter((exp) => {
             if (q) {
                 const hay = `${exp.title} ${exp.category} ${exp.payerName} ${exp.notes || ''}`.toLowerCase();
                 if (!hay.includes(q)) return false;
@@ -348,6 +359,27 @@ export async function renderEventDetailView(container, context) {
             if (cat && exp.category !== cat) return false;
             if (isAdmin && acct && exp.sourceAccountLabel !== acct) return false;
             return true;
+        });
+
+        const { field, direction } = state.sort;
+        const dir = direction === 'asc' ? 1 : -1;
+
+        return filtered.sort((a, b) => {
+            let cmp = 0;
+            if (field === 'date') {
+                cmp = (a.expenseDate || '').localeCompare(b.expenseDate || '');
+            } else if (field === 'title') {
+                cmp = (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
+            } else if (field === 'payer') {
+                cmp = (a.payerName || '').localeCompare(b.payerName || '', undefined, { sensitivity: 'base' });
+            } else if (field === 'amount') {
+                cmp = comparableAmount(a) - comparableAmount(b);
+            }
+
+            if (cmp !== 0) {
+                return cmp * dir;
+            }
+            return (a.expenseId - b.expenseId) * dir;
         });
     }
 
@@ -606,6 +638,60 @@ export async function renderEventDetailView(container, context) {
             ])
             : null;
 
+        const sortSelect = el('select', {
+            className: 'form-select',
+            style: { width: 'auto', minWidth: '165px' },
+            'aria-label': 'Sort expenses',
+            onChange: (e) => {
+                const [field, direction] = e.target.value.split(':');
+                state.sort = { field, direction };
+                renderExpenseRows();
+            }
+        }, [
+            el('option', { value: 'date:desc' }, 'Sort: Date (Newest)'),
+            el('option', { value: 'date:asc' }, 'Sort: Date (Oldest)'),
+            el('option', { value: 'title:asc' }, 'Sort: Expense (A–Z)'),
+            el('option', { value: 'title:desc' }, 'Sort: Expense (Z–A)'),
+            el('option', { value: 'payer:asc' }, 'Sort: Paid By (A–Z)'),
+            el('option', { value: 'payer:desc' }, 'Sort: Paid By (Z–A)'),
+            el('option', { value: 'amount:desc' }, 'Sort: Amount (High–Low)'),
+            el('option', { value: 'amount:asc' }, 'Sort: Amount (Low–High)')
+        ]);
+        sortSelect.value = `${state.sort.field}:${state.sort.direction}`;
+
+        function toggleSort(field) {
+            if (state.sort.field === field) {
+                state.sort.direction = state.sort.direction === 'asc' ? 'desc' : 'asc';
+            } else {
+                const defaultDir = (field === 'date' || field === 'amount') ? 'desc' : 'asc';
+                state.sort = { field, direction: defaultDir };
+            }
+            sortSelect.value = `${state.sort.field}:${state.sort.direction}`;
+            renderExpenseRows();
+        }
+
+        function sortHeader(label, field, alignRight = false) {
+            const isActive = state.sort.field === field;
+            const ariaSort = isActive
+                ? (state.sort.direction === 'asc' ? 'ascending' : 'descending')
+                : 'none';
+            const indicator = isActive
+                ? (state.sort.direction === 'asc' ? '▲' : '▼')
+                : '⇅';
+
+            return el('th', {
+                'aria-sort': ariaSort,
+                style: alignRight ? { textAlign: 'right' } : {}
+            }, el('button', {
+                type: 'button',
+                className: `sort-header-btn${isActive ? ' sort-header-active' : ''}${alignRight ? ' sort-header-right' : ''}`,
+                onClick: () => toggleSort(field)
+            }, [
+                el('span', {}, label),
+                el('span', { className: 'sort-indicator', 'aria-hidden': 'true' }, indicator)
+            ]));
+        }
+
         const bulkBarHost = el('div', {});
         const listHost = el('div', {});
 
@@ -829,11 +915,11 @@ export async function renderEventDetailView(container, context) {
                     el('table', { className: 'data-table' }, [
                         el('thead', {}, el('tr', {}, [
                             el('th', { className: 'col-select' }, selectAllCheckbox),
-                            el('th', {}, 'Date'),
-                            el('th', {}, 'Expense'),
-                            el('th', {}, 'Paid By'),
+                            sortHeader('Date', 'date'),
+                            sortHeader('Expense', 'title'),
+                            sortHeader('Paid By', 'payer'),
                             el('th', {}, 'Split'),
-                            el('th', { style: { textAlign: 'right' } }, 'Amount'),
+                            sortHeader('Amount', 'amount', true),
                             el('th', { style: { textAlign: 'right' } }, 'Actions')
                         ])),
                         tbody
@@ -848,7 +934,8 @@ export async function renderEventDetailView(container, context) {
                 payerSelect,
                 participantSelect,
                 categorySelect,
-                accountSelect
+                accountSelect,
+                sortSelect
             ])
         );
         tabContainer.appendChild(bulkBarHost);
